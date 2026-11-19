@@ -182,6 +182,12 @@ export async function extractText({ path, pages, out, inline = false }) {
     // Returning it by default would push the whole document into the model context.
     text_included: false,
   };
+  const unmapped = (body.match(/\u0000/g) || []).length;
+  if (unmapped) {
+    result.warnings = [
+      `${unmapped} unmapped glyph(s) (U+0000) in the extracted text — the page uses Type3/subset fonts without a usable ToUnicode map, so ligatures and some letters come out as NUL. The PDF is not damaged; the extractor cannot map those glyphs. Workaround: pdf_ocr on the same file adds a correct (invisible) text layer, after which the text contains both layers.`,
+    ];
+  }
   if (inline) {
     result.text = body;
     result.text_included = true;
