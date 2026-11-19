@@ -6,8 +6,8 @@ The agent decides, the document stays put: every tool runs in this process on yo
 machine, makes no network requests at all, and returns **metadata** — paths, sizes,
 sha256, counts — instead of document bytes or document text.
 
-Status: **test build (0.1.0)**. Not published to npm, not connected to localpdf.online.
-Nothing here calls a server, a CDN or a telemetry endpoint.
+Status: **0.1.0, published on npm as `localpdf-mcp`**. No hosted service and no phone-home:
+nothing in this package calls localpdf.online or any other server.
 
 ## Tools
 
@@ -23,18 +23,30 @@ Nothing here calls a server, a CDN or a telemetry endpoint.
 
 Page numbers are 1-based. The input file is never overwritten — `out` must differ.
 
-## Install (from this directory)
+## Install
+
+Zero-install (npx fetches the package and its deps once):
 
 ```bash
-cd ~/Desktop/localpdf-mcp
-npm install
-node src/server.mjs          # speaks MCP on stdio; nothing on stdout except protocol
+npx -y localpdf-mcp          # speaks MCP on stdio; nothing on stdout except protocol
 ```
+
+From a checkout, if you want to hack on it:
+
+```bash
+git clone https://github.com/ulinycoin/localpdf-mcp && cd localpdf-mcp
+npm install
+node src/server.mjs
+```
+
+OCR is an optional extra: `npm i tesseract.js @tesseract.js-data/eng @napi-rs/canvas`
+(plus `@tesseract.js-data/rus` for Russian). Without them the other six tools work and
+`pdf_ocr` returns a clear "dependencies not installed" error.
 
 ### Claude Code
 
 ```bash
-claude mcp add localpdf -- node ~/Desktop/localpdf-mcp/src/server.mjs
+claude mcp add localpdf -- npx -y localpdf-mcp
 ```
 
 ### Claude Desktop / Cursor / other JSON-config clients
@@ -43,8 +55,8 @@ claude mcp add localpdf -- node ~/Desktop/localpdf-mcp/src/server.mjs
 {
   "mcpServers": {
     "localpdf": {
-      "command": "node",
-      "args": ["/Users/<you>/Desktop/localpdf-mcp/src/server.mjs"]
+      "command": "npx",
+      "args": ["-y", "localpdf-mcp"]
     }
   }
 }

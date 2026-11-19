@@ -15,14 +15,27 @@ import { workPath, requireFile, assertNotSameFile } from './workdir.mjs';
 const require = createRequire(import.meta.url);
 const PDFJS_DIR = dirname(require.resolve('pdfjs-dist/package.json'));
 export const STANDARD_FONTS = join(PDFJS_DIR, 'standard_fonts/');
-const TESSDATA = {
-  eng: join(dirname(require.resolve('@tesseract.js-data/eng/package.json')), '4.0.0'),
-  rus: join(dirname(require.resolve('@tesseract.js-data/rus/package.json')), '4.0.0'),
-};
 if (!existsSync(STANDARD_FONTS)) throw new Error(`standard_fonts missing: ${STANDARD_FONTS}`);
-for (const [lang, dir] of Object.entries(TESSDATA)) {
-  const f = join(dir, `${lang}.traineddata.gz`);
-  if (!existsSync(f)) throw new Error(`offline traineddata missing: ${f}`);
+
+/**
+ * OCR assets are optional dependencies: `npm i localpdf-mcp` must install and run
+ * without a 40 MB tesseract core, so missing traineddata is only an error when
+ * pdf_ocr is actually called. Resolved lazily, never at import time.
+ */
+function loadTessdata() {
+  const langs = ['eng', 'rus'];
+  const dirs = {};
+  for (const lang of langs) {
+    let pkg;
+    try {
+      pkg = require.resolve(`@tesseract.js-data/${lang}/package.json`);
+    } catch {
+      continue; // language pack not installed
+    }
+    const dir = join(dirname(pkg), '4.0.0');
+    if (existsSync(join(dir, `${lang}.traineddata.gz`))) dirs[lang] = dir;
+  }
+  return dirs;
 }
 
 const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
@@ -280,6 +293,12 @@ export async function replaceText({ path, out, page: pageNo, find, replace, all 
 
 export async function ocr({ path, out, pages, langs = ['eng'], scale = 2 }) {
   const abs = requireFile(path);
+  const TESSDATA = loadTessdata();
+  if (!Object.keys(TESSDATA).length) {
+    throw new Error(
+      'OCR dependencies are not installed: run `npm i tesseract.js @tesseract.js-data/eng` (they are optionalDependencies, skipped by --omit=optional)',
+    );
+  }
   for (const l of langs) {
     if (!TESSDATA[l]) throw new Error(`offline language not installed: ${l} (available: ${Object.keys(TESSDATA).join(', ')})`);
   }

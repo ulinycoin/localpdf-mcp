@@ -15,21 +15,20 @@ node --version   # needs >= 20
 
 If Node is missing or older, stop and tell the user — do not install a runtime silently.
 
-## 2. Install dependencies
+## 2. Install
 
-```sh
-cd ~/Desktop/localpdf-mcp && npm install
-```
+Nothing to install manually — `npx -y localpdf-mcp` fetches the package and its
+dependencies once. The package has no postinstall script and no telemetry; this fetch is
+the only network step in the entire playbook, after which the server runs fully offline.
 
-The package ships no postinstall script and no telemetry. `npm install` is the only
-network step in this whole playbook; after it, the server runs fully offline.
+To keep it permanently available: `npm i -g localpdf-mcp`.
 
 ## 3. Register the MCP server
 
 Claude Code:
 
 ```sh
-claude mcp add localpdf -- node ~/Desktop/localpdf-mcp/src/server.mjs
+claude mcp add localpdf -- npx -y localpdf-mcp
 ```
 
 Any JSON-config client (Claude Desktop, Cursor, Windsurf, VS Code):
@@ -38,14 +37,14 @@ Any JSON-config client (Claude Desktop, Cursor, Windsurf, VS Code):
 {
   "mcpServers": {
     "localpdf": {
-      "command": "node",
-      "args": ["<absolute path>/localpdf-mcp/src/server.mjs"]
+      "command": "npx",
+      "args": ["-y", "localpdf-mcp"]
     }
   }
 }
 ```
 
-Use the absolute path. Reload the client if the `localpdf` tools do not appear.
+Reload the client if the `localpdf` tools do not appear.
 
 ## 4. Verify, don't assume
 

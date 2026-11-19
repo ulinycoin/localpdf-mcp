@@ -1,35 +1,60 @@
 {
   "name": "localpdf-mcp",
-  "version": "0.1.0",
-  "main": "index.js",
-  "directories": {
-    "test": "test"
-  },
+  "version": "0.1.1",
   "scripts": {
     "test": "node test/smoke.mjs",
     "test:offline": "NODE_OPTIONS='--import ./test/deny-net.mjs' node test/smoke.mjs",
     "test:mcp": "node test/mcp-client.mjs",
-    "start": "node src/server.mjs"
+    "start": "node src/server.mjs",
+    "test:all": "node test/smoke.mjs && node test/mcp-client.mjs"
   },
-  "keywords": [],
-  "author": "",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "pdf",
+    "offline",
+    "privacy",
+    "ai-agents",
+    "claude",
+    "cursor",
+    "local-first",
+    "pdf-lib"
+  ],
+  "author": "LocalPDF",
   "license": "MIT",
-  "description": "Local, offline PDF engine for AI agents (MCP). No uploads, no telemetry.",
+  "description": "Local, offline PDF engine for AI agents (MCP). 7 tools, no uploads, no telemetry, metadata-only results.",
   "type": "module",
   "bin": {
-    "localpdf-mcp": "./src/server.mjs"
+    "localpdf-mcp": "src/server.mjs"
   },
   "engines": {
     "node": ">=20"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "@napi-rs/canvas": "^1.1.1",
-    "@tesseract.js-data/eng": "^1.0.0",
-    "@tesseract.js-data/rus": "^1.0.0",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.5.438",
-    "tesseract.js": "^7.0.0",
     "zod": "^4.6.7"
+  },
+  "optionalDependencies": {
+    "tesseract.js": "^7.0.0",
+    "@tesseract.js-data/eng": "^1.0.0",
+    "@tesseract.js-data/rus": "^1.0.0",
+    "@napi-rs/canvas": "^1.1.1"
+  },
+  "files": [
+    "src/",
+    "test/",
+    "README.md",
+    "get-started.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ulinycoin/localpdf-mcp.git"
+  },
+  "homepage": "https://localpdf.online",
+  "publishConfig": {
+    "access": "public"
   }
 }
