@@ -1,0 +1,119 @@
+# localpdf-mcp
+
+Local, offline PDF engine for AI agents, exposed as an MCP server.
+
+The agent decides, the document stays put: every tool runs in this process on your
+machine, makes no network requests at all, and returns **metadata** — paths, sizes,
+sha256, counts — instead of document bytes or document text.
+
+Status: **test build (0.1.0)**. Not published to npm, not connected to localpdf.online.
+Nothing here calls a server, a CDN or a telemetry endpoint.
+
+## Tools
+
+| Tool | What it does | Returns |
+|---|---|---|
+| `pdf_inspect` | page count, size, encryption flag, producer | metadata only |
+| `pdf_merge` | concatenate 2+ PDFs in order | out path, pages, sha256 |
+| `pdf_split` | each requested page into its own file | file list with per-file sha256 |
+| `pdf_compress` | structural resave with object streams | before/after bytes + honest % |
+| `pdf_extract_text` | text layer → .txt on disk | per-page char counts; text only with `inline: true` |
+| `pdf_replace_text` | find a string, draw white patch + replacement | matches, bbox, page; `mode: "overlay"` |
+| `pdf_ocr` | invisible text layer for scans (tesseract, local traineddata) | per-page lines/chars/confidence |
+
+Page numbers are 1-based. The input file is never overwritten — `out` must differ.
+
+## Install (from this directory)
+
+```bash
+cd ~/Desktop/localpdf-mcp
+npm install
+node src/server.mjs          # speaks MCP on stdio; nothing on stdout except protocol
+```
+
+### Claude Code
+
+```bash
+claude mcp add localpdf -- node ~/Desktop/localpdf-mcp/src/server.mjs
+```
+
+### Claude Desktop / Cursor / other JSON-config clients
+
+```json
+{
+  "mcpServers": {
+    "localpdf": {
+      "command": "node",
+      "args": ["/Users/<you>/Desktop/localpdf-mcp/src/server.mjs"]
+    }
+  }
+}
+```
+
+### Verify
+
+```bash
+node test/mcp-client.mjs      # real MCP handshake: initialize, tools/list, tools/call
+node test/smoke.mjs           # 12 checks on real generated PDFs
+```
+
+## What "offline" is proven by, not promised
+
+Two independent gates, both run in CI-able form:
+
+```bash
+# 1. every socket/DNS/fetch attempt throws (also inherited by the tesseract child process)
+NODE_OPTIONS="--import ./test/deny-net.mjs" node test/smoke.mjs
+
+# 2. the OS denies the network for the whole process tree
+sandbox-exec -p '(version 1)(allow default)(deny network*)' node test/smoke.mjs
+```
+
+Both pass with OCR enabled. The things that would otherwise phone home are pinned locally:
+
+- pdfjs standard fonts → `node_modules/pdfjs-dist/standard_fonts/` (`standardFontDataUrl`)
+- tesseract traineddata → staged from `node_modules/@tesseract.js-data/*` into `~/.localpdf-mcp/tmp/tessdata`
+  (by default tesseract.js fetches from jsDelivr — see `tesseract.js/src/worker-script/index.js`)
+- no analytics, no version check, no "usage reporting" of any kind
+
+## Privacy boundary — read this before quoting anything
+
+This server keeps the *engine* and the *files* local. It cannot keep your *agent* local:
+
+1. **What the model reads is gone.** If your agent opens the PDF and reasons about its
+   contents, that text goes to the model provider's context and logs. Nothing in this
+   package changes that.
+2. **Tool results are metadata on purpose.** Returning document bytes in a tool result
+   would ship the whole file into the model context — the classic MCP data leak. Tools
+   return paths; `pdf_extract_text` returns text only with an explicit `inline: true`,
+   and says so in the result.
+3. **Local is not the same as unsynced.** Scratch files live in `~/.localpdf-mcp/tmp`
+   (mode 0700) and are pruned after an hour, precisely because `~/Desktop` and
+   `~/Documents` may be synced to iCloud Drive — a document leak with no HTTP request
+   involved. Point `LOCALPDF_MCP_WORKDIR` somewhere unsynced if you disagree.
+
+So the honest claim is: *the engine and the files stay on your machine; whatever your
+agent reads itself goes to its provider.* "No leak at all" is only true when the model
+is local too (Ollama, LM Studio), not when it is a cloud agent.
+
+## Known limitations
+
+- `pdf_replace_text` is an **overlay**, not a content-stream edit: a white patch and new
+  drawn text on top. The original text layer survives, so search and copy-paste return
+  the old string as well as the new one. Fine for cosmetic fixes; **not for redaction**.
+- Fonts are substituted with Helvetica → correct for Latin-1, wrong for Cyrillic/CJK.
+- `pdf_compress` does no image recompression. Text-only PDFs may not shrink at all, and
+  already-optimised files can grow — the tool reports the real numbers instead of guessing.
+- OCR languages installed offline: `eng`, `rus`. Add more with
+  `npm i @tesseract.js-data/<lang>` and one line in `src/engine.mjs`.
+- Encrypted PDFs are reported by `pdf_inspect` but not decrypted.
+
+## Layout
+
+```
+src/server.mjs   MCP surface (zod schemas, 7 tools)
+src/engine.mjs   tool implementations, pdf-lib + pdfjs + tesseract, zero network
+src/workdir.mjs  scratch dir (~/.localpdf-mcp/tmp), input/out collision guard
+test/            smoke, MCP client, network-deny preload
+get-started.md   the playbook you hand to an agent (Vercel-style onboarding)
+```
