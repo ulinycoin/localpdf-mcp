@@ -4,8 +4,8 @@ Playbook for an AI coding agent. Perform the steps yourself when you have termin
 file access. Pause only for actions you cannot perform. Do not just print commands for
 the user to copy.
 
-Test build 0.1.0 — the package lives on this machine, not on npm, and it talks to no
-server. If a step fails, record why and continue with the remaining steps.
+Published build (npm, MIT). The package runs on this machine and talks to no server.
+If a step fails, record why and continue with the remaining steps.
 
 ## 1. Check the runtime
 

@@ -1,0 +1,36 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: node ${{ matrix.node }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        node: [20, 22]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - run: npm ci
+
+      # 12 end-to-end checks on generated PDFs, OCR included when the optional deps installed.
+      - run: npm test
+
+      # Every socket, DNS lookup and fetch throws, in-process and inside the tesseract child.
+      - run: npm run test:offline
+
+      # Real MCP handshake: initialize, tools/list, tools/call.
+      - run: npm run test:mcp

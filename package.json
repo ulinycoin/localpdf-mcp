@@ -1,6 +1,6 @@
 {
   "name": "localpdf-mcp",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "scripts": {
     "test": "node test/smoke.mjs",
     "test:offline": "NODE_OPTIONS='--import ./test/deny-net.mjs' node test/smoke.mjs",

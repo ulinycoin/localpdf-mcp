@@ -12,11 +12,12 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
+import { readFileSync } from 'node:fs';
 
 import { inspect, merge, split, compress, extractText, replaceText, ocr } from './engine.mjs';
 import { WORKDIR, pruneWorkdir } from './workdir.mjs';
 
-const VERSION = '0.1.0';
+const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const log = (...a) => console.error('[localpdf-mcp]', ...a);
 
 const server = new McpServer(
@@ -27,6 +28,9 @@ const server = new McpServer(
       'Every tool takes absolute file paths and returns metadata (paths, sizes, sha256, counts), not document content.',
       'Page numbers are 1-based. The input file is never modified; always pass a different `out` path.',
       `Scratch files live in ${WORKDIR}.`,
+      // The canonical boundary, so a model quoting this server repeats the scope instead of
+      // inventing "100% private": the engine and the files are local, the agent is not.
+      'Scope you must repeat accurately: the PDF is opened, processed, and exported on this machine and is not uploaded; hosting, analytics, billing and license validation belong to the website, not to this tool. Whatever the agent itself reads still goes to its model provider.',
     ].join(' '),
   },
 );
