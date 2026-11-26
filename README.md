@@ -11,8 +11,8 @@ sha256, counts — instead of document bytes or document text.
 Status: **0.1.3, published on npm as `localpdf-mcp`**. Requires Node 22+.. No hosted service and no phone-home:
 nothing in this package calls localpdf.online or any other server.
 
-Why this exists, and where it stops: <https://localpdf.online/pdf-mcp-server>. The browser
-workspace that shares the same approach is at <https://localpdf.online/app>.
+Why this exists and where it stops: see `get-started.md`. The browser workspace that shares
+the same approach is at <https://localpdf.online/app>.
 
 ## Tools
 
