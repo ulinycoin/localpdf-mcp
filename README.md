@@ -8,7 +8,7 @@ The agent decides, the document stays put: every tool runs in this process on yo
 machine, makes no network requests at all, and returns **metadata** — paths, sizes,
 sha256, counts — instead of document bytes or document text.
 
-Status: **0.1.2, published on npm as `localpdf-mcp`**. No hosted service and no phone-home:
+Status: **0.1.3, published on npm as `localpdf-mcp`**. Requires Node 22+.. No hosted service and no phone-home:
 nothing in this package calls localpdf.online or any other server.
 
 Why this exists, and where it stops: <https://localpdf.online/pdf-mcp-server>. The browser

@@ -10,10 +10,10 @@ If a step fails, record why and continue with the remaining steps.
 ## 1. Check the runtime
 
 ```sh
-node --version   # needs >= 20
+node --version   # needs >= 22
 ```
 
-If Node is missing or older, stop and tell the user — do not install a runtime silently.
+If Node is missing or older than 22, stop and tell the user — do not install a runtime silently.
 
 ## 2. Install
 
