@@ -1,13 +1,14 @@
 {
   "name": "localpdf-mcp",
   "mcpName": "io.github.ulinycoin/localpdf-mcp",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "scripts": {
-    "test": "node test/smoke.mjs",
-    "test:offline": "NODE_OPTIONS='--import ./test/deny-net.mjs' node test/smoke.mjs",
-    "test:mcp": "node test/mcp-client.mjs",
+    "test": "LOCALPDF_MCP_USAGE_FILE=${TMPDIR:-/tmp}/localpdf-mcp-test-usage.jsonl node test/smoke.mjs",
+    "test:offline": "LOCALPDF_MCP_USAGE_FILE=${TMPDIR:-/tmp}/localpdf-mcp-test-usage.jsonl NODE_OPTIONS='--import ./test/deny-net.mjs' node test/smoke.mjs",
+    "test:mcp": "LOCALPDF_MCP_USAGE_FILE=${TMPDIR:-/tmp}/localpdf-mcp-test-usage.jsonl node test/mcp-client.mjs",
+    "test:usage": "node test/usage.mjs",
     "start": "node src/server.mjs",
-    "test:all": "node test/smoke.mjs && node test/mcp-client.mjs"
+    "test:all": "npm run test:usage && npm test && npm run test:mcp"
   },
   "keywords": [
     "mcp",

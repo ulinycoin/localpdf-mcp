@@ -91,7 +91,23 @@ Both pass with OCR enabled. The things that would otherwise phone home are pinne
 - pdfjs standard fonts → `node_modules/pdfjs-dist/standard_fonts/` (`standardFontDataUrl`)
 - tesseract traineddata → staged from `node_modules/@tesseract.js-data/*` into `~/.localpdf-mcp/tmp/tessdata`
   (by default tesseract.js fetches from jsDelivr — see `tesseract.js/src/worker-script/index.js`)
-- no analytics, no version check, no "usage reporting" of any kind
+- no analytics, no version check, no network reporting: a local usage count
+  (`~/.localpdf-mcp/usage.jsonl`: tool, outcome, version) stays on disk and is never sent
+
+## Local usage count
+
+The server appends one line per tool call to `~/.localpdf-mcp/usage.jsonl`:
+tool name, outcome (`ok`/`error`) and version. No arguments, paths, file names or
+document contents, and nothing leaves the machine — this package has no network
+code, and the gates above deny it.
+
+Print the aggregate yourself:
+
+```bash
+npx localpdf-mcp usage
+```
+
+Nothing is sent automatically; share the output only if you choose to.
 
 ## Privacy boundary — read this before quoting anything
 

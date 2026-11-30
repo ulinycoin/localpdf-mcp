@@ -2,8 +2,9 @@
 /**
  * localpdf-mcp — local, offline PDF engine exposed as an MCP server.
  *
- * Design rules (enforced by test/offline.mjs):
- *  - no network calls at all: no telemetry, no CDN, no "phone home";
+ * Design rules (enforced by test/deny-net.mjs):
+ *  - no network calls at all: no telemetry, no CDN, no "phone home"; a local
+ *    usage count (tool, outcome, version) stays in ~/.localpdf-mcp/usage.jsonl;
  *  - tool results carry paths, sizes, hashes and counts — never document bytes
  *    and (by default) never document text, so nothing lands in the model context;
  *  - nothing is written to ~/Desktop or ~/Documents (iCloud sync leak);
@@ -17,9 +18,15 @@ import { readFileSync } from 'node:fs';
 
 import { inspect, merge, split, compress, extractText, replaceText, ocr } from './engine.mjs';
 import { WORKDIR, pruneWorkdir } from './workdir.mjs';
+import { formatUsageSummary, recordUsage } from './usage.mjs';
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const log = (...a) => console.error('[localpdf-mcp]', ...a);
+
+if (process.argv[2] === 'usage') {
+  console.log(formatUsageSummary());
+  process.exit(0);
+}
 
 const server = new McpServer(
   { name: 'localpdf-mcp', version: VERSION },
@@ -38,10 +45,13 @@ const server = new McpServer(
 
 const text = (obj) => ({ content: [{ type: 'text', text: JSON.stringify(obj, null, 2) }] });
 
-async function run(fn, args) {
+async function run(tool, fn, args) {
   try {
-    return text(await fn(args));
+    const result = await fn(args);
+    recordUsage(tool, 'ok', VERSION);
+    return text(result);
   } catch (err) {
+    recordUsage(tool, 'error', VERSION);
     log('tool error:', err?.message);
     return { content: [{ type: 'text', text: JSON.stringify({ ok: false, error: err?.message ?? String(err) }) }], isError: true };
   }
@@ -59,7 +69,7 @@ server.registerTool(
     description: 'Read a PDF header: page count, byte size, encryption flag, producer, sha256. No content is returned.',
     inputSchema: { path: z.string().describe('absolute path to the PDF') },
   },
-  (args) => run(inspect, args),
+  (args) => run('pdf_inspect', inspect, args),
 );
 
 server.registerTool(
@@ -72,7 +82,7 @@ server.registerTool(
       out: z.string().describe('output path; must differ from every input'),
     },
   },
-  (args) => run(merge, args),
+  (args) => run('pdf_merge', merge, args),
 );
 
 server.registerTool(
@@ -86,7 +96,7 @@ server.registerTool(
       out_dir: z.string().optional().describe('directory for the page files (default: scratch dir)'),
     },
   },
-  (args) => run(split, args),
+  (args) => run('pdf_split', split, args),
 );
 
 server.registerTool(
@@ -101,7 +111,7 @@ server.registerTool(
       use_object_streams: z.boolean().optional(),
     },
   },
-  (args) => run(compress, args),
+  (args) => run('pdf_compress', compress, args),
 );
 
 server.registerTool(
@@ -117,7 +127,7 @@ server.registerTool(
       inline: z.boolean().optional().describe('also return the text in the tool result (opt-in)'),
     },
   },
-  (args) => run(extractText, args),
+  (args) => run('pdf_extract_text', extractText, args),
 );
 
 server.registerTool(
@@ -135,7 +145,7 @@ server.registerTool(
       all: z.boolean().optional().describe('replace every match (default: first only)'),
     },
   },
-  (args) => run(replaceText, args),
+  (args) => run('pdf_replace_text', replaceText, args),
 );
 
 server.registerTool(
@@ -152,7 +162,7 @@ server.registerTool(
       scale: z.number().min(1).max(4).optional().describe('render scale before OCR, default 2'),
     },
   },
-  (args) => run(ocr, args),
+  (args) => run('pdf_ocr', ocr, args),
 );
 
 const transport = new StdioServerTransport();
