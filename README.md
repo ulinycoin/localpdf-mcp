@@ -1,6 +1,7 @@
 # localpdf-mcp
 
 [![ci](https://github.com/ulinycoin/localpdf-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/ulinycoin/localpdf-mcp/actions/workflows/ci.yml)
+[![Localpdf MCP on mcprush](https://mcprush.com/badge/localpdf-mcp/score.svg)](https://mcprush.com/to/localpdf-mcp?ref=badge)
 
 Local, offline PDF engine for AI agents, exposed as an MCP server.
 
