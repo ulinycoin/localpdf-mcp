@@ -18,6 +18,20 @@ export const STANDARD_FONTS = join(PDFJS_DIR, 'standard_fonts/');
 if (!existsSync(STANDARD_FONTS)) throw new Error(`standard_fonts missing: ${STANDARD_FONTS}`);
 
 /**
+ * The invisible OCR layer has to embed a font that can encode every recognised
+ * character. StandardFonts.Helvetica is Latin-1 only and throws on Cyrillic;
+ * the bundled Roboto subset covers Latin, Cyrillic and Greek. pdf-lib subsets it
+ * again to the glyphs a file actually uses.
+ */
+const OCR_FONT = new URL('./assets/ocr-text.ttf', import.meta.url);
+let ocrFontBytes;
+
+async function loadOcrFont() {
+  if (!ocrFontBytes) ocrFontBytes = await readFile(OCR_FONT);
+  return ocrFontBytes;
+}
+
+/**
  * OCR assets are optional dependencies: `npm i localpdf-mcp` must install and run
  * without a 40 MB tesseract core, so missing traineddata is only an error when
  * pdf_ocr is actually called. Resolved lazily, never at import time.
@@ -326,7 +340,10 @@ export async function ocr({ path, out, pages, langs = ['eng'], scale = 2 }) {
   const pdfjsDoc = await loadPdfjs(abs);
   const want = normPages(pages, pdfjsDoc.numPages);
   const doc = await PDFDocument.load(await readFile(abs));
-  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const fontkitModule = await import('@pdf-lib/fontkit');
+  doc.registerFontkit(fontkitModule.default || fontkitModule);
+  const font = await doc.embedFont(await loadOcrFont(), { subset: true });
+  const supportedCodePoints = new Set(font.getCharacterSet());
   const { createCanvas } = await import('@napi-rs/canvas');
   const perPage = [];
 
@@ -349,9 +366,17 @@ export async function ocr({ path, out, pages, langs = ['eng'], scale = 2 }) {
       const { width, height } = target.getSize();
       const k = width / viewport.width;
       let drawn = 0;
+      let skipped = 0;
       for (const line of ocrLines) {
         const text = (line.text || '').trim();
         if (!text) continue;
+        // Latin, Cyrillic and Greek are covered; a CJK/Arabic line has no glyphs
+        // in the bundled font, so it gets no layer instead of silently dropping
+        // characters.
+        if ([...text].some((ch) => !supportedCodePoints.has(ch.codePointAt(0)))) {
+          skipped++;
+          continue;
+        }
         const b = line.bbox;
         const size = Math.max(6, Math.min(28, (b.y1 - b.y0) * k * 0.85));
         target.drawText(text, {
@@ -363,7 +388,7 @@ export async function ocr({ path, out, pages, langs = ['eng'], scale = 2 }) {
         });
         drawn++;
       }
-      perPage.push({ page: p, lines: drawn, chars: (data.text || '').length, confidence: data.confidence ?? null });
+      perPage.push({ page: p, lines: drawn, skipped, chars: (data.text || '').length, confidence: data.confidence ?? null });
     }
   } finally {
     await worker.terminate();
@@ -372,14 +397,21 @@ export async function ocr({ path, out, pages, langs = ['eng'], scale = 2 }) {
 
   const outBytes = await doc.save({ useObjectStreams: true });
   await writeFile(outAbs, outBytes);
+  const linesSkipped = perPage.reduce((a, x) => a + x.skipped, 0);
+  const note =
+    'recognised text is embedded as an invisible layer; recognised text itself is not returned (use pdf_extract_text on the output to read it)' +
+    (linesSkipped
+      ? `. ${linesSkipped} line(s) were left without a layer because their script is not covered by the bundled Latin/Cyrillic/Greek font.`
+      : '');
   return {
     ok: true,
     out: outAbs,
     pages_ocr: perPage.length,
     chars_total: perPage.reduce((a, x) => a + x.chars, 0),
+    lines_skipped: linesSkipped,
     pages: perPage,
     bytes: outBytes.length,
     sha256: sha256(outBytes),
-    note: 'recognised text is embedded as an invisible layer; recognised text itself is not returned (use pdf_extract_text on the output to read it)',
+    note,
   };
 }

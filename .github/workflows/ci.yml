@@ -35,6 +35,10 @@ jobs:
       # Real MCP handshake: initialize, tools/list, tools/call.
       - run: npm run test:mcp
 
+      # Cyrillic OCR text layer and manifest/README version agreement.
+      - run: npm run test:ocr
+      - run: npm run test:manifest
+
   node20-guard:
     name: node 20 gets a clear refusal
     runs-on: ubuntu-latest

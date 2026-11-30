@@ -1,14 +1,16 @@
 {
   "name": "localpdf-mcp",
   "mcpName": "io.github.ulinycoin/localpdf-mcp",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "scripts": {
     "test": "LOCALPDF_MCP_USAGE_FILE=${TMPDIR:-/tmp}/localpdf-mcp-test-usage.jsonl node test/smoke.mjs",
     "test:offline": "LOCALPDF_MCP_USAGE_FILE=${TMPDIR:-/tmp}/localpdf-mcp-test-usage.jsonl NODE_OPTIONS='--import ./test/deny-net.mjs' node test/smoke.mjs",
     "test:mcp": "LOCALPDF_MCP_USAGE_FILE=${TMPDIR:-/tmp}/localpdf-mcp-test-usage.jsonl node test/mcp-client.mjs",
     "test:usage": "node test/usage.mjs",
     "start": "node src/server.mjs",
-    "test:all": "npm run test:usage && npm test && npm run test:mcp"
+    "test:all": "npm run test:manifest && npm run test:usage && npm test && npm run test:mcp && npm run test:ocr",
+    "test:ocr": "node test/ocr-cyrillic.mjs",
+    "test:manifest": "node test/manifest.mjs"
   },
   "keywords": [
     "mcp",
@@ -34,15 +36,16 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@pdf-lib/fontkit": "^1.1.1",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.5.438",
     "zod": "^4.6.7"
   },
   "optionalDependencies": {
-    "tesseract.js": "^7.0.0",
+    "@napi-rs/canvas": "^1.1.1",
     "@tesseract.js-data/eng": "^1.0.0",
     "@tesseract.js-data/rus": "^1.0.0",
-    "@napi-rs/canvas": "^1.1.1"
+    "tesseract.js": "^7.0.0"
   },
   "files": [
     "src/",

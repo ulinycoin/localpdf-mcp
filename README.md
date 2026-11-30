@@ -8,7 +8,7 @@ The agent decides, the document stays put: every tool runs in this process on yo
 machine, makes no network requests at all, and returns **metadata** — paths, sizes,
 sha256, counts — instead of document bytes or document text.
 
-Status: **0.1.4, published on npm as `localpdf-mcp`**. Requires Node 22+. No hosted service and no phone-home:
+Status: **0.1.6, published on npm as `localpdf-mcp`**. Requires Node 22+. No hosted service and no phone-home:
 nothing in this package calls localpdf.online or any other server.
 
 Why this exists and where it stops: <https://localpdf.online/pdf-mcp-server>. The browser
@@ -47,6 +47,11 @@ node src/server.mjs
 OCR is an optional extra: `npm i tesseract.js @tesseract.js-data/eng @napi-rs/canvas`
 (plus `@tesseract.js-data/rus` for Russian). Without them the other six tools work and
 `pdf_ocr` returns a clear "dependencies not installed" error.
+
+The invisible OCR layer embeds a bundled Roboto subset that covers Latin,
+Cyrillic and Greek — Russian text used to fail with `WinAnsi cannot encode "П"`.
+A line in another script (CJK, Arabic) has no glyphs in that font, so it is
+skipped and counted in `lines_skipped` instead of being written with holes.
 
 ### Claude Code
 
