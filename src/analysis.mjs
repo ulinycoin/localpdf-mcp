@@ -378,8 +378,39 @@ function subpathsBox(subpaths) {
   return Number.isFinite(x1) && x2 > x1 && y2 > y1 ? { x1, y1, x2, y2 } : null;
 }
 
-/** Even-odd crossing test across every subpath, so a frame's white interior is not "covered". */
-function pointInSubpaths(subpaths, point) {
+/**
+ * Winding number of the path around a point. `f` and `B` fill by the nonzero rule, so two
+ * contours wound the same way still cover the area between them; only opposite windings
+ * carve a hole.
+ */
+function windingNumber(subpaths, point) {
+  const [px, py] = point;
+  let winding = 0;
+  for (const points of subpaths) {
+    for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+      const [xi, yi] = points[i];
+      const [xj, yj] = points[j];
+      const side = (xj - xi) * (py - yi) - (px - xi) * (yj - yi);
+      if (yi <= py && yj > py && side > 0) {
+        winding += 1;
+      } else if (yi > py && yj <= py && side < 0) {
+        winding -= 1;
+      }
+    }
+  }
+  return winding;
+}
+
+/**
+ * Is the point inside the painted area? `rule` follows the fill operator that produced the
+ * shape: nonzero (`f`, `B`) or even-odd (`f*`, `B*`). Honouring it matters the other way
+ * round too: a solid shape with an identically wound inner contour is fully painted under
+ * nonzero and a hole under even-odd.
+ */
+function pointInSubpaths(subpaths, point, rule = 'evenodd') {
+  if (rule === 'nonzero') {
+    return windingNumber(subpaths, point) !== 0;
+  }
   const [px, py] = point;
   let inside = false;
   for (const points of subpaths) {
@@ -394,7 +425,13 @@ function pointInSubpaths(subpaths, point) {
   return inside;
 }
 
-export const __geometry = { pathSubpaths, signedPolygonArea, subpathsBox, pointInSubpaths };
+export const __geometry = {
+  pathSubpaths,
+  signedPolygonArea,
+  subpathsBox,
+  pointInSubpaths,
+  windingNumber,
+};
 
 async function pageShapes(page, pageNumber) {
   const viewport = page.getViewport({ scale: 1 });
@@ -444,6 +481,7 @@ async function pageShapes(page, pageNumber) {
       color: fillColor,
       subpaths,
       box,
+      fillRule: pending.fillRule ?? 'nonzero',
       fillRatio: boxArea > 0 ? Math.min(1, painted / boxArea) : 0,
     });
   };
@@ -477,7 +515,12 @@ async function pageShapes(page, pageNumber) {
       // args[1] is a one-element array holding the path buffer (Float32Array or Array).
       const pathArg = args?.[1];
       const pathBuffer = Array.isArray(pathArg) ? pathArg[0] ?? pathArg : pathArg;
-      pending = { subpaths: pathSubpaths(pathBuffer) };
+      pending = {
+        subpaths: pathSubpaths(pathBuffer),
+        fillRule: paintOps.includes(OPS.eoFill) || paintOps.includes(OPS.eoFillStroke)
+          ? 'evenodd'
+          : 'nonzero',
+      };
       if (paintsPath) {
         pushPathPaint(index);
       }
@@ -562,7 +605,7 @@ async function pageShapes(page, pageNumber) {
       }
       const hits = paint.kind === 'image'
         ? center[0] >= paint.box.x1 && center[0] <= paint.box.x2 && center[1] >= paint.box.y1 && center[1] <= paint.box.y2
-        : pointInSubpaths(paint.subpaths, center);
+        : pointInSubpaths(paint.subpaths, center, paint.fillRule ?? 'nonzero');
       if (!hits) {
         continue;
       }
@@ -593,6 +636,7 @@ async function pageShapes(page, pageNumber) {
       width: Number(Math.max(0, (paint.box.x2 - paint.box.x1) / pageWidth).toFixed(4)),
       height: Number(Math.max(0, (paint.box.y2 - paint.box.y1) / pageHeight).toFixed(4)),
       fill_ratio: Number(paint.fillRatio.toFixed(3)),
+      fill_rule: paint.fillRule ?? 'nonzero',
       frame: paint.fillRatio < 0.5,
     })),
     hidden_text_candidates: covered,

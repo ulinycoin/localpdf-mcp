@@ -10,7 +10,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { PDFDocument, StandardFonts, rgb, moveTo, lineTo, closePath, fill } from 'pdf-lib';
 
 import { pdfMeta, pdfShapes, __geometry } from '../src/analysis.mjs';
 
@@ -187,6 +187,36 @@ async function save(doc, name) {
   assert.equal(pageReport.shapes.length, 4);
   assert.equal(pageReport.hidden_text_candidates.length, 0);
   ok('frame painted as bars', 'readable text inside a border is not a leak');
+}
+
+// ------------------------------------------- nonzero fill with an inner contour
+{
+  // Both contours run the same way, so `f` (nonzero) paints the whole plate: the inner
+  // contour is not a hole. An even-odd reader would call it a hole and miss the leak.
+  const buffer = [
+    0, 40, 80, 1, 260, 80, 1, 260, 130, 1, 40, 130, 4,
+    0, 60, 90, 1, 240, 90, 1, 240, 120, 1, 60, 120, 4,
+  ];
+  const subpaths = __geometry.pathSubpaths(buffer);
+  assert.equal(__geometry.pointInSubpaths(subpaths, [150, 105], 'evenodd'), false);
+  assert.equal(__geometry.pointInSubpaths(subpaths, [150, 105], 'nonzero'), true);
+  assert.equal(Math.abs(__geometry.windingNumber(subpaths, [150, 105])), 2);
+  ok('nonzero winding', 'same-wound inner contour stays painted');
+
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const page = doc.addPage([300, 200]);
+  page.drawText('inside the plate', { x: 70, y: 95, size: 10, font });
+  page.pushOperators(
+    moveTo(40, 80), lineTo(260, 80), lineTo(260, 130), lineTo(40, 130), closePath(),
+    moveTo(60, 90), lineTo(240, 90), lineTo(240, 120), lineTo(60, 120), closePath(),
+    fill(),
+  );
+  const report = await pdfShapes({ path: await save(doc, 'nonzero.pdf') });
+  const shape = report.result[0].shapes[0];
+  assert.equal(shape.fill_rule, 'nonzero');
+  assert.equal(report.result[0].hidden_text_candidates.length, 1);
+  ok('nonzero in a real page', 'text under f-painted plate is reported');
 }
 
 rmSync(dir, { recursive: true, force: true });

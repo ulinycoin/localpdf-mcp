@@ -156,8 +156,10 @@ is local too (Ollama, LM Studio), not when it is a cloud agent.
   page is marked `approximate` and reports no candidates instead of guessing; rotated
   text is measured by its axis-aligned box.
 - A shape covers text only when the text centre falls inside the actually painted
-  area: a frame or ring keeps its hollow interior readable, so it is not reported
-  (`fill_ratio` shows how much of the box is painted).
+  area, using the fill rule of the operator that painted it: nonzero for `f`/`B`,
+  even-odd for `f*`/`B*`. A frame or ring with an oppositely wound inner contour keeps
+  its hollow interior readable and is not reported (`fill_ratio` shows how much of
+  the box is painted, `fill_rule` which rule applied).
 
 ## Layout
 
