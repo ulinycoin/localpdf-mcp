@@ -9,7 +9,7 @@ The agent decides, the document stays put: every tool runs in this process on yo
 machine, makes no network requests at all, and returns **metadata** — paths, sizes,
 sha256, counts — instead of document bytes or document text.
 
-Status: **0.1.6, published on npm as `localpdf-mcp`**. Requires Node 22+. No hosted service and no phone-home:
+Status: **0.1.7, published on npm as `localpdf-mcp`**. Requires Node 22+. No hosted service and no phone-home:
 nothing in this package calls localpdf.online or any other server.
 
 Why this exists and where it stops: <https://localpdf.online/pdf-mcp-server>. The browser
@@ -20,6 +20,8 @@ workspace that shares the same approach is at <https://localpdf.online/app>.
 | Tool | What it does | Returns |
 |---|---|---|
 | `pdf_inspect` | page count, size, encryption flag, producer | metadata only |
+| `pdf_meta` | full info dictionary, XMP size, attachments, annotations, form fields, incremental saves | metadata only |
+| `pdf_shapes` | fills/images in paint order + text runs whose centre sits under a later shape | rectangles, hidden-text candidates |
 | `pdf_merge` | concatenate 2+ PDFs in order | out path, pages, sha256 |
 | `pdf_split` | each requested page into its own file | file list with per-file sha256 |
 | `pdf_compress` | structural resave with object streams | before/after bytes + honest % |
@@ -146,11 +148,14 @@ is local too (Ollama, LM Studio), not when it is a cloud agent.
 - OCR languages installed offline: `eng`, `rus`. Add more with
   `npm i @tesseract.js-data/<lang>` and one line in `src/engine.mjs`.
 - Encrypted PDFs are reported by `pdf_inspect` but not decrypted.
+- `pdf_shapes` reconstructs paint order from the page content stream. If the text
+  operator count does not line up with the page, it marks the page `approximate`
+  instead of claiming a leak; rotated text is measured by its axis-aligned box.
 
 ## Layout
 
 ```
-src/server.mjs   MCP surface (zod schemas, 7 tools)
+src/server.mjs   MCP surface (zod schemas, 9 tools)
 src/engine.mjs   tool implementations, pdf-lib + pdfjs + tesseract, zero network
 src/workdir.mjs  scratch dir (~/.localpdf-mcp/tmp), input/out collision guard
 test/            smoke, MCP client, network-deny preload

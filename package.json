@@ -1,16 +1,17 @@
 {
   "name": "localpdf-mcp",
   "mcpName": "io.github.ulinycoin/localpdf-mcp",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "scripts": {
     "test": "LOCALPDF_MCP_USAGE_FILE=${TMPDIR:-/tmp}/localpdf-mcp-test-usage.jsonl node test/smoke.mjs",
     "test:offline": "LOCALPDF_MCP_USAGE_FILE=${TMPDIR:-/tmp}/localpdf-mcp-test-usage.jsonl NODE_OPTIONS='--import ./test/deny-net.mjs' node test/smoke.mjs",
     "test:mcp": "LOCALPDF_MCP_USAGE_FILE=${TMPDIR:-/tmp}/localpdf-mcp-test-usage.jsonl node test/mcp-client.mjs",
     "test:usage": "node test/usage.mjs",
     "start": "node src/server.mjs",
-    "test:all": "npm run test:manifest && npm run test:usage && npm test && npm run test:mcp && npm run test:ocr",
+    "test:all": "npm run test:manifest && npm run test:usage && npm test && npm run test:mcp && npm run test:ocr && npm run test:analysis",
     "test:ocr": "node test/ocr-cyrillic.mjs",
-    "test:manifest": "node test/manifest.mjs"
+    "test:manifest": "node test/manifest.mjs",
+    "test:analysis": "node test/analysis.mjs"
   },
   "keywords": [
     "mcp",
@@ -26,7 +27,7 @@
   ],
   "author": "LocalPDF",
   "license": "MIT",
-  "description": "Local, offline PDF engine for AI agents (MCP). 7 tools, no uploads, no telemetry, metadata-only results.",
+  "description": "Local, offline PDF engine for AI agents (MCP). 9 tools, no uploads, no telemetry, metadata-only results.",
   "type": "module",
   "bin": {
     "localpdf-mcp": "src/server.mjs"

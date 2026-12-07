@@ -17,6 +17,7 @@ import { z } from 'zod';
 import { readFileSync } from 'node:fs';
 
 import { inspect, merge, split, compress, extractText, replaceText, ocr } from './engine.mjs';
+import { pdfMeta, pdfShapes } from './analysis.mjs';
 import { WORKDIR, pruneWorkdir } from './workdir.mjs';
 import { formatUsageSummary, recordUsage } from './usage.mjs';
 
@@ -70,6 +71,32 @@ server.registerTool(
     inputSchema: { path: z.string().describe('absolute path to the PDF') },
   },
   (args) => run('pdf_inspect', inspect, args),
+);
+
+server.registerTool(
+  'pdf_meta',
+  {
+    title: 'Full metadata and attachments',
+    description:
+      'Read the whole metadata picture: header version, info dictionary as written, XMP packet presence/size, embedded file names and sizes, annotations, form fields, open actions, incremental-update count. Read-only; attachments are listed, not extracted.',
+    inputSchema: { path: z.string().describe('absolute path to the PDF') },
+  },
+  (args) => run('pdf_meta', pdfMeta, args),
+);
+
+server.registerTool(
+  'pdf_shapes',
+  {
+    title: 'Shapes and hidden-text candidates',
+    description:
+      'Walk a page in paint order and report filled shapes and images with normalised rectangles, plus text runs whose centre sits under a shape drawn later. This is how "black box redaction" leaks are found. Coordinates are 0–1 with a top-left origin. When the text-operator order cannot be recovered the page is marked approximate instead of claiming a leak.',
+    inputSchema: {
+      path: z.string(),
+      pages: pageList,
+      max_shapes: z.number().int().min(1).max(2000).optional().describe('per-page shape cap (default 200)'),
+    },
+  },
+  (args) => run('pdf_shapes', pdfShapes, args),
 );
 
 server.registerTool(
