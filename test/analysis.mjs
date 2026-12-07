@@ -5,13 +5,14 @@
  */
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 
-import { pdfMeta, pdfShapes } from '../src/analysis.mjs';
+import { pdfMeta, pdfShapes, __geometry } from '../src/analysis.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'localpdf-analysis-'));
 const results = [];
@@ -121,6 +122,71 @@ async function save(doc, name) {
   assert.equal(meta.readable, false);
   assert.match(meta.note, /could not be parsed/);
   ok('pdf_meta unreadable', 'byte-level facts only, no throw');
+}
+
+
+// ---------------------------------------------------------- frame vs plate
+{
+  // Outer ring drawn one way, inner hole the other: the box covers everything, the paint
+  // covers only the border. Text placed in the hole is readable and must not be reported.
+  const buffer = [
+    0, 0, 0, 1, 300, 0, 1, 300, 30, 1, 0, 30, 4,
+    0, 30, 5, 1, 30, 25, 1, 270, 25, 1, 270, 5, 4,
+  ];
+  const subpaths = __geometry.pathSubpaths(buffer);
+  assert.equal(subpaths.length, 2);
+  const box = __geometry.subpathsBox(subpaths);
+  const painted = Math.abs(subpaths.reduce((sum, points) => sum + __geometry.signedPolygonArea(points), 0));
+  const coverage = painted / ((box.x2 - box.x1) * (box.y2 - box.y1));
+  assert.ok(coverage < 0.5, `frame coverage ${coverage}`);
+  assert.equal(__geometry.pointInSubpaths(subpaths, [150, 15]), false);
+  assert.equal(__geometry.pointInSubpaths(subpaths, [5, 15]), true);
+  ok('frame geometry', `hole excluded, coverage ${coverage.toFixed(2)}`);
+}
+
+// ------------------------------------------------------------ encrypted file
+{
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const page = doc.addPage([400, 400]);
+  page.drawText('Secret', { x: 40, y: 320, size: 12, font });
+  const plain = await save(doc, 'plain-for-encryption.pdf');
+  const locked = join(dir, 'locked.pdf');
+  let encrypted = false;
+  try {
+    execFileSync('/usr/local/bin/qpdf', ['--encrypt', 'user', 'owner', '256', '--', plain, locked]);
+    encrypted = true;
+  } catch {
+    encrypted = false;
+  }
+  if (!encrypted) {
+    console.log('ok - encrypted file (skipped: qpdf not available)');
+    results.push('skipped');
+  } else {
+    const meta = await pdfMeta({ path: locked });
+    assert.equal(meta.readable, false);
+    assert.equal(meta.encrypted, true);
+    assert.ok(!meta.info || Object.keys(meta.info).length === 0, 'no ciphertext decoded as strings');
+    await assert.rejects(() => pdfShapes({ path: locked }), /password-protected/);
+    ok('encrypted file', 'readable:false, no garbage metadata');
+  }
+}
+
+// ------------------------------------------------- frame painted as four bars
+{
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const page = doc.addPage([400, 400]);
+  page.drawText('CLASS 1 LASER PRODUCT', { x: 60, y: 200, size: 12, font });
+  page.drawRectangle({ x: 40, y: 190, width: 320, height: 2, color: rgb(0.17, 0.18, 0.21) });
+  page.drawRectangle({ x: 40, y: 215, width: 320, height: 2, color: rgb(0.17, 0.18, 0.21) });
+  page.drawRectangle({ x: 40, y: 190, width: 2, height: 27, color: rgb(0.17, 0.18, 0.21) });
+  page.drawRectangle({ x: 358, y: 190, width: 2, height: 27, color: rgb(0.17, 0.18, 0.21) });
+  const report = await pdfShapes({ path: await save(doc, 'frame.pdf') });
+  const pageReport = report.result[0];
+  assert.equal(pageReport.shapes.length, 4);
+  assert.equal(pageReport.hidden_text_candidates.length, 0);
+  ok('frame painted as bars', 'readable text inside a border is not a leak');
 }
 
 rmSync(dir, { recursive: true, force: true });

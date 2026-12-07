@@ -193,6 +193,23 @@ export async function pdfMeta({ path }) {
     };
   }
 
+  if (doc.isEncrypted) {
+    // pdf-lib can open the structure without the password, but every info value is
+    // ciphertext; decoding it as a string produced believable-looking garbage.
+    return {
+      ok: true,
+      path: abs,
+      bytes: buf.length,
+      sha256: sha256(buf),
+      readable: false,
+      encrypted: true,
+      incremental_updates: countIncrementalUpdates(buf),
+      pdf_version: readHeaderVersion(buf),
+      error: 'The file is password-protected, so its metadata and text are encrypted.',
+      note: 'Open it with the password in the LocalPDF Studio workspace, or decrypt it first.',
+    };
+  }
+
   let annotationCount = 0;
   let pageCount = 0;
   try {
@@ -290,6 +307,95 @@ const toTop = (pageHeight, y, height) => pageHeight - (y + height);
  * Text runs are paired with showText operators by order; when the counts differ we
  * say so instead of guessing, because a wrong z-order claim is worse than none.
  */
+function pathSubpaths(buffer) {
+  // pdfjs 4 hands constructPath a flat buffer of "command, coords..." where the commands are
+  // its own path ops: 0 move, 1 line, 2 cubic curve (6 coords), 3 quad curve (4), 4 close.
+  // They are not OPS.*, so the numbers are decoded here and validated by exact consumption.
+  const values = Array.from(buffer ?? []).map(Number);
+  const subpaths = [];
+  let current = null;
+  let i = 0;
+  const take = (count) => {
+    if (i + count > values.length) {
+      throw new Error('truncated path');
+    }
+    const point = [values[i], values[i + 1]];
+    i += count;
+    return point;
+  };
+
+  try {
+    while (i < values.length) {
+      const command = values[i++];
+      if (command === 0) {
+        current = [take(2)];
+        subpaths.push(current);
+      } else if (command === 1) {
+        if (!current) {
+          current = [];
+          subpaths.push(current);
+        }
+        current.push(take(2));
+      } else if (command === 2) {
+        take(6);
+        current.push([values[i - 2], values[i - 1]]);
+      } else if (command === 3) {
+        take(4);
+        current.push([values[i - 2], values[i - 1]]);
+      } else if (command === 4) {
+        // The fill rule closes open subpaths; no point is stored.
+      } else {
+        return null;
+      }
+    }
+  } catch {
+    return null;
+  }
+  return subpaths.filter((points) => points.length >= 3);
+}
+
+function signedPolygonArea(points) {
+  let area = 0;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    area += points[j][0] * points[i][1] - points[i][0] * points[j][1];
+  }
+  return area / 2;
+}
+
+function subpathsBox(subpaths) {
+  let x1 = Infinity;
+  let y1 = Infinity;
+  let x2 = -Infinity;
+  let y2 = -Infinity;
+  for (const points of subpaths) {
+    for (const [x, y] of points) {
+      x1 = Math.min(x1, x);
+      y1 = Math.min(y1, y);
+      x2 = Math.max(x2, x);
+      y2 = Math.max(y2, y);
+    }
+  }
+  return Number.isFinite(x1) && x2 > x1 && y2 > y1 ? { x1, y1, x2, y2 } : null;
+}
+
+/** Even-odd crossing test across every subpath, so a frame's white interior is not "covered". */
+function pointInSubpaths(subpaths, point) {
+  const [px, py] = point;
+  let inside = false;
+  for (const points of subpaths) {
+    for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+      const [xi, yi] = points[i];
+      const [xj, yj] = points[j];
+      if (yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) {
+        inside = !inside;
+      }
+    }
+  }
+  return inside;
+}
+
+export const __geometry = { pathSubpaths, signedPolygonArea, subpathsBox, pointInSubpaths };
+
 async function pageShapes(page, pageNumber) {
   const viewport = page.getViewport({ scale: 1 });
   const pageHeight = viewport.height;
@@ -302,12 +408,10 @@ async function pageShapes(page, pageNumber) {
   const ctmStack = [];
   let ctm = [1, 0, 0, 1, 0, 0];
   let fillColor = null;
-  let pendingPath = null;
-  let opIndex = 0;
+  let pending = null;
 
-  // Page operators concatenate onto the running matrix (CTM = CTM x M), so the
-  // newer transform must be applied to a point first. The inverse order here
-  // turned a 30/300 translate+scale into 9000/9000 and put every image off-page.
+  // PDF operators concatenate onto the running matrix (CTM = CTM x M), so the newer
+  // transform is applied to a point first; the inverse order put images off-page.
   const multiply = (m, n) => [
     m[0] * n[0] + m[2] * n[1],
     m[1] * n[0] + m[3] * n[1],
@@ -316,12 +420,37 @@ async function pageShapes(page, pageNumber) {
     m[0] * n[4] + m[2] * n[5] + m[4],
     m[1] * n[4] + m[3] * n[5] + m[5],
   ];
-  const apply = (m, point) => [m[0] * point[0] + m[2] * point[1] + m[4], m[1] * point[0] + m[3] * point[1] + m[5]];
+  const apply = (m, point) => [
+    m[0] * point[0] + m[2] * point[1] + m[4],
+    m[1] * point[0] + m[3] * point[1] + m[5],
+  ];
+
+  const pushPathPaint = (opIndex) => {
+    if (!pending) {
+      return;
+    }
+    const subpaths = (pending.subpaths ?? []).map((points) => points.map((point) => apply(ctm, point)));
+    const box = subpathsBox(subpaths);
+    if (!box) {
+      return;
+    }
+    // A frame or a ring paints only its border: the box says "whole plate" while the
+    // paint says a few percent. Summing signed areas keeps holes out of the coverage.
+    const painted = Math.abs(subpaths.reduce((sum, points) => sum + signedPolygonArea(points), 0));
+    const boxArea = (box.x2 - box.x1) * (box.y2 - box.y1);
+    paints.push({
+      opIndex,
+      kind: 'fill',
+      color: fillColor,
+      subpaths,
+      box,
+      fillRatio: boxArea > 0 ? Math.min(1, painted / boxArea) : 0,
+    });
+  };
 
   for (let index = 0; index < ops.fnArray.length; index += 1) {
     const fn = ops.fnArray[index];
     const args = ops.argsArray[index];
-    opIndex = index;
     if (fn === OPS.save) {
       ctmStack.push(ctm);
     } else if (fn === OPS.restore) {
@@ -332,102 +461,114 @@ async function pageShapes(page, pageNumber) {
       fillColor = Array.isArray(args) && typeof args[0] === 'string' ? args[0] : colorToHex(args);
     } else if (fn === OPS.setFillGray) {
       const gray = Number(args?.[0] ?? 0);
-      const value = Math.round((gray <= 1 ? gray * 255 : gray));
+      const value = Math.round(gray <= 1 ? gray * 255 : gray);
       fillColor = `#${value.toString(16).padStart(2, '0').repeat(3)}`;
     } else if (fn === OPS.setFillCMYKColor) {
       const [c, m, y, k] = Array.from(args ?? []).slice(0, 4).map(Number);
-      const conv = (v) => Math.round(255 * (1 - v) * (1 - k));
-      fillColor = `#${[conv(c), conv(m), conv(y)].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+      const convert = (value) => Math.round(255 * (1 - value) * (1 - k));
+      fillColor = `#${[convert(c), convert(m), convert(y)].map((value) => value.toString(16).padStart(2, '0')).join('')}`;
     } else if (fn === OPS.constructPath) {
-      // pdfjs 4+ merged path construction and painting into one op: args[0] lists
-      // the sub-ops (moveTo/lineTo/closePath + fill/stroke flags), args[1] the points.
+      // pdfjs 4+ merged path construction and painting: args[0] holds the paint op(s),
+      // args[1] the sub-op codes interleaved with coordinates.
       const paintOp = args?.[0];
-      const subOps = Array.isArray(paintOp) ? paintOp : [paintOp];
-      const paintsPath = subOps.includes(OPS.fill) || subOps.includes(OPS.eoFill) || subOps.includes(OPS.fillStroke) || subOps.includes(OPS.eoFillStroke);
-      const box = args?.[2];
-      pendingPath = box && (Array.isArray(box) || ArrayBuffer.isView(box))
-        ? { x: Number(box[0]), y: Number(box[1]), width: Number(box[2]) - Number(box[0]), height: Number(box[3]) - Number(box[1]) }
-        : pathBounds(Array.from(args?.[1] ?? []).map(Number));
-      if (pendingPath && paintsPath) {
-        const [x, y] = apply(ctm, [pendingPath.x, pendingPath.y]);
-        const [x2, y2] = apply(ctm, [pendingPath.x + pendingPath.width, pendingPath.y + pendingPath.height]);
-        paints.push({
-          opIndex,
-          kind: 'fill',
-          color: fillColor,
-          rect: {
-            xRatio: Math.min(x, x2) / pageWidth,
-            yRatio: toTop(pageHeight, Math.min(y, y2), Math.abs(y2 - y)) / pageHeight,
-            widthRatio: Math.abs(x2 - x) / pageWidth,
-            heightRatio: Math.abs(y2 - y) / pageHeight,
-          },
-        });
+      const paintOps = Array.isArray(paintOp) ? paintOp : [paintOp];
+      const paintsPath = paintOps.includes(OPS.fill) || paintOps.includes(OPS.eoFill)
+        || paintOps.includes(OPS.fillStroke) || paintOps.includes(OPS.eoFillStroke);
+      // args[1] is a one-element array holding the path buffer (Float32Array or Array).
+      const pathArg = args?.[1];
+      const pathBuffer = Array.isArray(pathArg) ? pathArg[0] ?? pathArg : pathArg;
+      pending = { subpaths: pathSubpaths(pathBuffer) };
+      if (paintsPath) {
+        pushPathPaint(index);
       }
-    } else if (fn === OPS.fill || fn === OPS.fillStroke || fn === OPS.eoFill || fn === OPS.eoFillStroke) {
-      if (pendingPath) {
-        const [x, y] = apply(ctm, [pendingPath.x, pendingPath.y]);
-        const [x2, y2] = apply(ctm, [pendingPath.x + pendingPath.width, pendingPath.y + pendingPath.height]);
-        paints.push({
-          opIndex,
-          kind: 'fill',
-          color: fillColor,
-          rect: {
-            xRatio: Math.min(x, x2) / pageWidth,
-            yRatio: toTop(pageHeight, Math.min(y, y2), Math.abs(y2 - y)) / pageHeight,
-            widthRatio: Math.abs(x2 - x) / pageWidth,
-            heightRatio: Math.abs(y2 - y) / pageHeight,
-          },
-        });
+      if (!paintsPath) {
+        pending = null;
       }
-      pendingPath = null;
+    } else if (fn === OPS.fill || fn === OPS.eoFill || fn === OPS.fillStroke || fn === OPS.eoFillStroke) {
+      pushPathPaint(index);
+      pending = null;
+    } else if (fn === OPS.stroke || fn === OPS.closeStroke) {
+      pending = null;
     } else if (fn === OPS.paintImageXObject || fn === OPS.paintInlineImageXObject) {
       const [x, y] = apply(ctm, [0, 0]);
       const [x2, y2] = apply(ctm, [1, 1]);
       paints.push({
-        opIndex,
+        opIndex: index,
         kind: 'image',
         color: null,
-        rect: {
-          xRatio: Math.min(x, x2) / pageWidth,
-          yRatio: toTop(pageHeight, Math.min(y, y2), Math.abs(y2 - y)) / pageHeight,
-          widthRatio: Math.abs(x2 - x) / pageWidth,
-          heightRatio: Math.abs(y2 - y) / pageHeight,
-        },
+        subpaths: [[[Math.min(x, x2), Math.min(y, y2)], [Math.max(x, x2), Math.min(y, y2)], [Math.max(x, x2), Math.max(y, y2)], [Math.min(x, x2), Math.max(y, y2)]]],
+        box: { x1: Math.min(x, x2), y1: Math.min(y, y2), x2: Math.max(x, x2), y2: Math.max(y, y2) },
+        fillRatio: 1,
       });
-    } else if (fn === OPS.showText || fn === OPS.showSpacedText) {
-      pendingPath = pendingPath ?? null;
     }
   }
 
   const showTextOps = [];
   for (let index = 0; index < ops.fnArray.length; index += 1) {
     if (ops.fnArray[index] === OPS.showText || ops.fnArray[index] === OPS.showSpacedText) {
-      showTextOps.push(index);
+      const glyphs = Array.isArray(ops.argsArray[index]?.[0]) ? ops.argsArray[index][0].length : 0;
+      showTextOps.push({ index, glyphs, start: 0, end: 0 });
     }
   }
 
-  const items = text.items.filter((item) => 'str' in item && item.str.trim() !== '');
-  const orderKnown = items.length === showTextOps.length;
+  // pdfjs emits one showText per glyph run and splits a single drawText on spaces, so
+  // counting text items against operators lies. Align them by character offsets: the
+  // total glyph count has to equal the total text length, and then every glyph range
+  // maps to exactly one operator range.
+  const items = text.items.filter((item) => 'str' in item);
+  const totalGlyphs = showTextOps.reduce((sum, op) => sum + op.glyphs, 0);
+  const totalChars = items.reduce((sum, item) => sum + item.str.length, 0);
+  let cursor = 0;
+  const itemRanges = items.map((item) => {
+    const start = cursor;
+    cursor += item.str.length;
+    return { start, end: cursor };
+  });
+  cursor = 0;
+  for (const op of showTextOps) {
+    op.start = cursor;
+    cursor += op.glyphs;
+    op.end = cursor;
+  }
+  const aligned = totalGlyphs > 0 && totalGlyphs === totalChars;
+  const opForChar = (charIndex) => {
+    if (!aligned) {
+      return null;
+    }
+    const op = showTextOps.find((entry) => charIndex >= entry.start && charIndex < entry.end);
+    return op ? op.index : null;
+  };
+
   const covered = [];
   items.forEach((item, itemIndex) => {
-    // item.width/height are already in the page's user space, so the box is
-    // [e, f] .. [e + width, f + height]; rotated runs are approximated by their
-    // axis-aligned box, which is honest enough for "is a cover on top of this".
+    if (item.str.trim() === '') {
+      return;
+    }
+    // item.width/height are already in the page's user space and paths stay in the same
+    // frame (y up), so the run centre needs no flip.
     const [, b, , d, e, f] = item.transform;
     const width = Number(item.width) || 0;
     const height = Number(item.height) || Math.hypot(b, d) || 10;
-    const centerX = (e + width / 2);
-    const centerY = pageHeight - (f + height / 2);
-    const textOpIndex = orderKnown ? showTextOps[itemIndex] : null;
+    const center = [e + width / 2, f + height / 2];
+    const range = itemRanges[itemIndex];
+    const textStartOp = opForChar(range.start);
+    const textEndOp = opForChar(Math.max(range.start, range.end - 1));
+    if (textStartOp === null || textEndOp === null) {
+      return;
+    }
     for (const paint of paints) {
-      const { xRatio, yRatio, widthRatio, heightRatio } = paint.rect;
-      const insideX = centerX / pageWidth >= xRatio && centerX / pageWidth <= xRatio + widthRatio;
-      const insideY = centerY / pageHeight >= yRatio && centerY / pageHeight <= yRatio + heightRatio;
-      if (!insideX || !insideY) {
+      if (paint.opIndex <= textEndOp) {
         continue;
       }
-      const drawnLater = textOpIndex === null ? null : paint.opIndex > textOpIndex;
-      if (drawnLater === false) {
+      const hits = paint.kind === 'image'
+        ? center[0] >= paint.box.x1 && center[0] <= paint.box.x2 && center[1] >= paint.box.y1 && center[1] <= paint.box.y2
+        : pointInSubpaths(paint.subpaths, center);
+      if (!hits) {
+        continue;
+      }
+      // A frame or ring keeps most of its bounding box empty; text inside the hole is
+      // readable, so only a shape that actually fills its box may claim a cover.
+      if (paint.kind === 'fill' && paint.fillRatio < 0.5) {
         continue;
       }
       covered.push({
@@ -435,7 +576,7 @@ async function pageShapes(page, pageNumber) {
         shape: paint.opIndex,
         kind: paint.kind,
         color: paint.color,
-        drawn_after_text: drawnLater,
+        drawn_after_text: true,
       });
       break;
     }
@@ -443,17 +584,20 @@ async function pageShapes(page, pageNumber) {
 
   return {
     page: pageNumber,
-    shapes: paints.map((paint) => ({
+    shapes: paints.slice(0, 200).map((paint) => ({
       index: paint.opIndex,
       kind: paint.kind,
       color: paint.color,
-      x: Number(paint.rect.xRatio.toFixed(4)),
-      y: Number(paint.rect.yRatio.toFixed(4)),
-      width: Number(paint.rect.widthRatio.toFixed(4)),
-      height: Number(paint.rect.heightRatio.toFixed(4)),
+      x: Number(Math.max(0, paint.box.x1 / pageWidth).toFixed(4)),
+      y: Number(Math.max(0, toTop(pageHeight, paint.box.y1, paint.box.y2 - paint.box.y1) / pageHeight).toFixed(4)),
+      width: Number(Math.max(0, (paint.box.x2 - paint.box.x1) / pageWidth).toFixed(4)),
+      height: Number(Math.max(0, (paint.box.y2 - paint.box.y1) / pageHeight).toFixed(4)),
+      fill_ratio: Number(paint.fillRatio.toFixed(3)),
+      frame: paint.fillRatio < 0.5,
     })),
     hidden_text_candidates: covered,
-    z_order: orderKnown ? 'known' : 'approximate',
+    z_order: aligned ? 'known' : 'approximate',
+    ...(aligned ? {} : { z_order_note: 'The glyph counts of the text runs did not add up to the characters the reader extracted, so candidates are omitted rather than guessed.' }),
   };
 }
 
@@ -468,7 +612,15 @@ export async function pdfShapes({ path, pages, max_shapes = 200 }) {
     isEvalSupported: false,
     verbosity: pdfjs.VerbosityLevel?.ERRORS ?? 0,
   });
-  const doc = await task.promise;
+  let doc;
+  try {
+    doc = await task.promise;
+  } catch (error) {
+    if (error?.name === 'PasswordException') {
+      throw new Error('The PDF is password-protected; pdf_shapes needs the password to read its content.');
+    }
+    throw error;
+  }
   const wanted = [];
   for (let page = 1; page <= doc.numPages; page += 1) {
     if (!pages || pages.includes(page)) {
@@ -487,6 +639,7 @@ export async function pdfShapes({ path, pages, max_shapes = 200 }) {
     result.push({
       page: info.page,
       z_order: info.z_order,
+      ...(info.z_order_note ? { z_order_note: info.z_order_note } : {}),
       shapes: info.shapes.slice(0, Math.max(1, max_shapes)),
       hidden_text_candidates: info.hidden_text_candidates,
     });
@@ -508,8 +661,9 @@ export async function pdfShapes({ path, pages, max_shapes = 200 }) {
     pages: result.length,
     shapes_total: totalShapes,
     hidden_text_total: totalCovered,
+    approximate_pages: result.filter((page) => page.z_order === 'approximate').map((page) => page.page),
     coordinates: 'normalised 0–1, origin top-left, same space the Studio canvas uses',
-    note: 'A shape is a later fill or image whose area contains the centre of a text run. z_order=known means the visible text operator order was recoverable; approximate means the counts did not line up, so verify the page before claiming a leak.',
+    note: 'A candidate is a later fill or image whose actually painted area (frames excluded) contains the centre of a text run, with the operator order recovered. z_order=approximate means the reader could not pair text ops one-to-one, so that page reports no candidates instead of guessing.',
     result,
   };
 }

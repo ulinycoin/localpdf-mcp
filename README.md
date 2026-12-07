@@ -147,10 +147,17 @@ is local too (Ollama, LM Studio), not when it is a cloud agent.
   already-optimised files can grow — the tool reports the real numbers instead of guessing.
 - OCR languages installed offline: `eng`, `rus`. Add more with
   `npm i @tesseract.js-data/<lang>` and one line in `src/engine.mjs`.
-- Encrypted PDFs are reported by `pdf_inspect` but not decrypted.
-- `pdf_shapes` reconstructs paint order from the page content stream. If the text
-  operator count does not line up with the page, it marks the page `approximate`
-  instead of claiming a leak; rotated text is measured by its axis-aligned box.
+- Encrypted PDFs are reported by `pdf_inspect` but not decrypted. `pdf_meta` returns
+  `readable: false` with `encrypted: true` instead of decoding ciphertext as metadata,
+  and `pdf_shapes` refuses the file because the page content is unreadable without the
+  password.
+- `pdf_shapes` reconstructs paint order from the page content stream and aligns text
+  runs to text operators by character offsets. If the glyph counts do not add up, the
+  page is marked `approximate` and reports no candidates instead of guessing; rotated
+  text is measured by its axis-aligned box.
+- A shape covers text only when the text centre falls inside the actually painted
+  area: a frame or ring keeps its hollow interior readable, so it is not reported
+  (`fill_ratio` shows how much of the box is painted).
 
 ## Layout
 
